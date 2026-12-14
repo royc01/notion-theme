@@ -1,16 +1,4 @@
 
-body:not(.body--mobile){
-    .Sv-block-memo[data-fullwidth="true"]{
-        .protyle-wysiwyg {
-            width: calc(100% - 230px) !important;
-            min-width: unset !important
-        }
-            #protyle-sidebar-block-memo {
-            right: 0px !important
-        }
-    }
-}
-
 .memo-content-view{
     word-wrap: break-word;
     white-space: break-spaces;

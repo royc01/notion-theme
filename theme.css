@@ -635,7 +635,7 @@
 	--Sv-scroll-color-hover: oklch(calc(var(--b3-theme-surface-base-l)*0.8) var(--b3-theme-surface-base-ch));
     
     /* 表格 */
-    --Sv-table-thead: var(--Sv-theme-surface);
+    --b3-table-even-background: var(--Sv-theme-surface);
 
     /*引用*/
     --Sv-block-ref-background: var(--Sv-list-background);
@@ -838,7 +838,7 @@
 	--Sv-scroll-color-hover: oklch(calc(var(--b3-theme-surface-base-l)*1.7) var(--b3-theme-surface-base-ch));
 
      /* 表格 */
-     --Sv-table-thead: oklch(calc(var(--b3-theme-surface-base-l)*1.1) var(--b3-theme-surface-base-ch));
+    --b3-table-even-background: oklch(calc(var(--b3-theme-surface-base-l)*1.1) var(--b3-theme-surface-base-ch));
 
 	/* 行内代码 */
 	--Sv-inline-code: #ff9c9c;

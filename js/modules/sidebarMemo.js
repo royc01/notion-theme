@@ -4,8 +4,9 @@
 
 import { config } from './config.js';
 
-let isEnabled = false, observerCleanups = [], editorNode = null, dragTimeout = null, dragMutationObserver = null, editorMutationObserver = null, editorMutationRefreshTimer = null, kernelMemoSyncInFlight = false, connectionCleanup = null, activeConnectionItem = null, refreshRetryTimer = null;
-const scrollBindings = new Map();
+let isEnabled = false, editorNode = null, dragTimeout = null, dragMutationObserver = null, editorMutationObserver = null, editorMutationRefreshTimer = null, kernelMemoSyncController = null, kernelMemoSyncQueued = false, connectionCleanup = null, activeConnectionItem = null, refreshRetryTimer = null, initializationRetryTimer = null;
+const editorBindings = new Map();
+const pendingOffsets = new Map();
 
 // 配置常量
 const CONFIG = {
@@ -76,8 +77,7 @@ const getInlineMemoLocator = memoRef => {
 };
 
 // 根据定位信息获取行内备注元素
-const getInlineMemoSpans = (blockEl, memoRef) => {
-    const memoSpans = Array.from(blockEl.querySelectorAll('span[data-type*="inline-memo"]'));
+const getInlineMemoSpans = (blockEl, memoRef, memoSpans = Array.from(blockEl.querySelectorAll('span[data-type*="inline-memo"]'))) => {
     const { index, elementCount, content } = getInlineMemoLocator(memoRef);
     if (index >= 0) {
         const targetSpans = memoSpans.slice(index, index + elementCount);
@@ -88,60 +88,38 @@ const getInlineMemoSpans = (blockEl, memoRef) => {
     return memoSpans.filter(span => span.getAttribute('data-inline-memo-content') === content).slice(0, elementCount);
 };
 
-// 绑定编辑区滚动同步
-const bindSidebarScroll = (protyleContent, callback) => {
-    if (!protyleContent) return;
-    const existingBinding = scrollBindings.get(protyleContent);
-    if (existingBinding) {
-        existingBinding.callback = callback;
-        return;
-    }
-
-    let scheduled = false;
-    const binding = {
-        callback,
-        onScroll: null
-    };
-
-    binding.onScroll = () => {
-        if (scheduled) return;
-        scheduled = true;
-        requestAnimationFrame(() => {
-            binding.callback?.();
-            scheduled = false;
-        });
-    };
-
-    protyleContent.addEventListener('scroll', binding.onScroll, { passive: true });
-    scrollBindings.set(protyleContent, binding);
-};
-
-// 清理所有滚动绑定
-const unbindAllSidebarScroll = () => {
-    scrollBindings.forEach((binding, protyleContent) => {
-        protyleContent.removeEventListener('scroll', binding.onScroll);
-    });
-    scrollBindings.clear();
+const cancelMemoOffset = sidebar => {
+    const frame = pendingOffsets.get(sidebar);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    pendingOffsets.delete(sidebar);
 };
 
 // 恢复编辑区最小宽度
 const restoreMainMinWidth = main => {
     if (!main) return;
-    if (main.dataset.sidebarMemoPrevMinWidth !== undefined) {
-        if (main.dataset.sidebarMemoPrevMinWidth) {
-            main.style.minWidth = main.dataset.sidebarMemoPrevMinWidth;
-        } else {
-            main.style.removeProperty('min-width');
-        }
-        delete main.dataset.sidebarMemoPrevMinWidth;
-        return;
-    }
-    main.style.removeProperty('min-width');
+    const previous = main.dataset.sidebarMemoPrevMinWidth;
+    if (previous === undefined) return;
+    if (previous) main.style.minWidth = previous;
+    else main.style.removeProperty('min-width');
+    delete main.dataset.sidebarMemoPrevMinWidth;
+};
+
+// 富文本标题也有自己的 protyle-content，必须从正文向上查找。
+const getProtyleContent = main => main?.closest('.protyle-content') || null;
+
+const getEditorMains = root => Array.from(root?.querySelectorAll('div.protyle-wysiwyg') || [])
+    .filter(main => !main.closest('.protyle-title'));
+
+const getSideBar = main => {
+    const content = getProtyleContent(main);
+    return content?.querySelector(':scope > #protyle-sidebar') || null;
 };
 
 const cleanupObservers = () => {
-    observerCleanups.forEach(cleanup => cleanup?.());
-    observerCleanups = [];
+    editorBindings.forEach(binding => binding.cleanup());
+    editorBindings.clear();
+    pendingOffsets.forEach(frame => cancelAnimationFrame(frame));
+    pendingOffsets.clear();
 };
 
 const stopEditorMutationObserver = () => {
@@ -160,19 +138,25 @@ const getEditorDocumentId = main => {
 // 内核完成保存时，编辑器偶尔不会把首次新增的块备注回写到当前 DOM。
 // 以当前打开文档的内核数据为准补齐 memo 属性，随后复用现有侧栏渲染逻辑。
 const syncBlockMemosFromKernel = async () => {
-    if (!isEnabled || kernelMemoSyncInFlight || !editorNode) return;
+    if (!isEnabled || !editorNode) return;
+    if (kernelMemoSyncController) {
+        kernelMemoSyncQueued = true;
+        return;
+    }
 
-    const editors = Array.from(editorNode.querySelectorAll('div.protyle-wysiwyg'))
+    const editors = getEditorMains(editorNode)
         .map(main => ({ main, documentId: getEditorDocumentId(main) }))
         .filter(({ documentId }) => Boolean(documentId));
     if (!editors.length) return;
 
-    kernelMemoSyncInFlight = true;
+    const controller = new AbortController();
+    kernelMemoSyncController = controller;
     try {
         const documentIds = [...new Set(editors.map(({ documentId }) => documentId))];
         const quotedIds = documentIds.map(id => `'${id.replace(/'/g, "''")}'`).join(',');
         const response = await fetch('/api/query/sql', {
             method: 'POST',
+            signal: controller.signal,
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Token ${window.siyuan?.config?.api?.token ?? ''}`
@@ -185,7 +169,7 @@ const syncBlockMemosFromKernel = async () => {
 
         const result = await response.json().catch(() => null);
         if (result?.code !== 0 || !Array.isArray(result.data)) return;
-        if (!isEnabled || !editorNode) return;
+        if (!isEnabled || !editorNode || controller.signal.aborted) return;
 
         const memosByDocument = new Map(documentIds.map(id => [id, new Map()]));
         result.data.forEach(({ id, root_id: rootId, memo }) => {
@@ -199,6 +183,7 @@ const syncBlockMemosFromKernel = async () => {
 
             const currentMemos = memosByDocument.get(documentId) || new Map();
             const previousMemos = main._sidebarMemoKernelMemos || new Map();
+            if (!currentMemos.size && !previousMemos.size) return;
             let changed = false;
 
             main.querySelectorAll('[data-node-id]').forEach(block => {
@@ -216,20 +201,23 @@ const syncBlockMemosFromKernel = async () => {
             });
 
             main._sidebarMemoKernelMemos = currentMemos;
-            if (changed) {
-                const sidebar = main.parentElement?.querySelector('#protyle-sidebar') || addSideBar(main);
-                sidebar && refreshSideBarMemos(main, sidebar);
-            }
+            if (changed) editorBindings.get(main)?.scheduleRefresh();
         });
     } catch (e) {
         // 内核暂不可用时继续使用 DOM 监听，不影响既有功能。
     } finally {
-        kernelMemoSyncInFlight = false;
+        if (kernelMemoSyncController === controller) {
+            kernelMemoSyncController = null;
+            if (kernelMemoSyncQueued && isEnabled) scheduleMemoRefresh();
+            kernelMemoSyncQueued = false;
+        }
     }
 };
 
 const stopKernelMemoSync = () => {
-    kernelMemoSyncInFlight = false;
+    kernelMemoSyncController?.abort();
+    kernelMemoSyncController = null;
+    kernelMemoSyncQueued = false;
 };
 
 // 编辑器在应用事务时可能会替换整个块，导致原先绑定在单个编辑器上的监听器失效。
@@ -240,9 +228,10 @@ const observeEditorMutations = () => {
     editorMutationObserver = new MutationObserver(mutations => {
         const hasEditorChange = mutations.some(mutation => {
             const target = mutation.target.nodeType === Node.ELEMENT_NODE ? mutation.target : mutation.target.parentElement;
-            if (target?.closest?.('div.protyle-wysiwyg')) return true;
+            // 正文内容由各自的观察器处理；这里只发现编辑器的增删。
+            if (target?.closest?.('div.protyle-wysiwyg')) return false;
 
-            return Array.from(mutation.addedNodes).some(node => {
+            return [...mutation.addedNodes, ...mutation.removedNodes].some(node => {
                 const element = node.nodeType === Node.ELEMENT_NODE ? node : null;
                 return element?.matches?.('div.protyle-wysiwyg') || Boolean(element?.querySelector?.('div.protyle-wysiwyg'));
             });
@@ -257,19 +246,18 @@ const observeEditorMutations = () => {
 
     editorMutationObserver.observe(editorNode, {
         childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['data-inline-memo-content', 'data-readonly', 'data-type', 'fold', 'memo']
+        subtree: true
     });
 };
 
 // 思源完成事务后，编辑器 DOM 可能会在 MutationObserver 的首次回调之后才更新。
 // 仅在事务稳定后同步一次，避免为侧栏备注持续轮询内核 SQL 接口。
 const scheduleMemoRefresh = () => {
+    if (!isEnabled) return;
     clearTimeout(refreshRetryTimer);
     refreshRetryTimer = setTimeout(() => {
+        refreshRetryTimer = null;
         if (isEnabled) {
-            refreshEditor();
             void syncBlockMemosFromKernel();
         }
     }, 400);
@@ -392,6 +380,7 @@ const highlightInlineMemoGroup = (blockEl, memoRef) => {
 const createMemoConnection = (memoDiv, memoSpan) => { 
     removeMemoConnection(); 
     if (!memoDiv || !memoSpan) return; 
+    activeConnectionItem = memoDiv;
     
     const container = document.createElement('div'); 
     container.id = 'memo-connection-container'; 
@@ -406,6 +395,7 @@ const createMemoConnection = (memoDiv, memoSpan) => {
     
     const path = container.querySelector('path'); 
     let settleRafId = null;
+    let pathRafId = null;
     let settleUntil = 0;
     const updatePath = () => { 
         const a = memoDiv.getBoundingClientRect(), b = memoSpan.getBoundingClientRect(); 
@@ -416,7 +406,7 @@ const createMemoConnection = (memoDiv, memoSpan) => {
     }; 
     const scheduleSettledUpdates = (duration = 360) => {
         settleUntil = Math.max(settleUntil, performance.now() + duration);
-        if (settleRafId) return;
+        if (settleRafId !== null) return;
         const tick = () => {
             updatePath();
             if (performance.now() < settleUntil) {
@@ -436,7 +426,13 @@ const createMemoConnection = (memoDiv, memoSpan) => {
 
     updatePath(); 
     scheduleSettledUpdates();
-    const onScroll = () => requestAnimationFrame(updatePath); 
+    const onScroll = () => {
+        if (settleRafId !== null || pathRafId !== null) return;
+        pathRafId = requestAnimationFrame(() => {
+            pathRafId = null;
+            updatePath();
+        });
+    };
     window.addEventListener('scroll', onScroll, true); 
     window.addEventListener('resize', onScroll); 
     memoDiv.addEventListener('transitionrun', onTransitionEvent);
@@ -444,7 +440,8 @@ const createMemoConnection = (memoDiv, memoSpan) => {
     memoDiv.addEventListener('transitionend', onTransitionEvent);
     
     connectionCleanup = () => { 
-        if (settleRafId) {
+        if (pathRafId !== null) cancelAnimationFrame(pathRafId);
+        if (settleRafId !== null) {
             cancelAnimationFrame(settleRafId);
             settleRafId = null;
         }
@@ -499,76 +496,87 @@ const unobserveDragTitle = () => {
 
 // 刷新侧边栏备注位置
 const refreshMemoOffset = (main, sidebar) => {
-    requestAnimationFrame(() => {
+    if (!sidebar.childElementCount || pendingOffsets.has(sidebar)) return;
+    pendingOffsets.set(sidebar, requestAnimationFrame(() => {
+        pendingOffsets.delete(sidebar);
         let lastBottom = 0;
-        
-        Array.from(sidebar.querySelectorAll('.memo-item'))
-            .filter(item => item.style.display !== 'none')
-            .forEach(memoItem => {
-                const nodeId = memoItem.getAttribute('data-node-id');
-                const memoType = memoItem.getAttribute('data-memo-type');
+        const content = getProtyleContent(main);
+        if (!isEnabled || !content || !sidebar.isConnected || !main.getClientRects().length) return;
                 
-                const block = main.querySelector(`div[data-node-id="${nodeId}"]`);
-                if (!block) return;
+        const items = Array.from(sidebar.querySelectorAll('.memo-item'))
+            .filter(item => item.style.display !== 'none');
+        if (!items.length) return;
+        const contentRect = content.getBoundingClientRect();
+        const contentTop = contentRect.top + content.clientTop - content.scrollTop;
+        const blocks = new Map();
+        main.querySelectorAll('div[data-node-id]').forEach(block => {
+            if (!blocks.has(block.dataset.nodeId)) blocks.set(block.dataset.nodeId, block);
+        });
+        const blockRects = new Map();
+        const inlineSpans = new Map();
                 
-                // 行内备注只处理 NodeParagraph 和 NodeHeading
-                const isValidBlockType = memoType === 'block' || isValidBlockTypeForInlineMemo(block);
-                if (!isValidBlockType) return;
-                
-                let targetTop = 0;
-                
-                if (memoType === 'block') {
-                    // 块备注与块顶部对齐
-                    const blockRect = block.getBoundingClientRect();
-                    const mainRect = main.getBoundingClientRect();
-                    targetTop = blockRect.top - mainRect.top - (memoItem.offsetHeight / 2);
-                } else {
-                    // 行内备注定位到同组最后一个元素
-                    const blockRect = block.getBoundingClientRect();
-                    const mainRect = main.getBoundingClientRect();
+        // 先集中读取尺寸，再统一写入，避免每张卡片都触发一次同步布局。
+        const positions = items.map(memoItem => {
+            const nodeId = memoItem.getAttribute('data-node-id');
+            const memoType = memoItem.getAttribute('data-memo-type');
+            const block = blocks.get(nodeId);
+            if (!block) return null;
                     
-                    const targetSpans = getInlineMemoSpans(block, memoItem);
-                    const targetSpan = targetSpans[targetSpans.length - 1];
+            // 行内备注只处理 NodeParagraph 和 NodeHeading
+            const isValidBlockType = memoType === 'block' || isValidBlockTypeForInlineMemo(block);
+            if (!isValidBlockType) return null;
                     
-                    targetTop = targetSpan ? 
-                        targetSpan.getBoundingClientRect().top - mainRect.top + 
-                        (targetSpan.getBoundingClientRect().height / 2) - (memoItem.offsetHeight / 2) :
-                        blockRect.top - mainRect.top + blockRect.height / 2 - memoItem.offsetHeight / 2;
+            if (!blockRects.has(block)) blockRects.set(block, block.getBoundingClientRect());
+            const blockRect = blockRects.get(block);
+            const itemHeight = memoItem.offsetHeight;
+            let targetTop = 0;
+                
+            if (memoType === 'block') {
+                // 块备注与块顶部对齐
+                targetTop = blockRect.top - contentTop - itemHeight / 2;
+            } else {
+                // 行内备注定位到同组最后一个元素
+                if (!inlineSpans.has(block)) {
+                    inlineSpans.set(block, Array.from(block.querySelectorAll('span[data-type*="inline-memo"]')));
                 }
+                const targetSpans = getInlineMemoSpans(block, memoItem, inlineSpans.get(block));
+                const targetSpan = targetSpans[targetSpans.length - 1];
+                const targetRect = targetSpan ? targetSpan.getBoundingClientRect() : blockRect;
+                targetTop = targetRect.top - contentTop + targetRect.height / 2 - itemHeight / 2;
+            }
                 
-                // 处理备注项重叠
-                const isEditing = memoItem.classList.contains('editing');
-                if (isEditing) {
-                    // 编辑态使用更紧凑的间距
-                    targetTop = Math.max(targetTop, lastBottom + CONFIG.EDITING_MARGIN);
-                } else {
-                    // 非编辑态保持正常间距
-                    targetTop = Math.max(targetTop, lastBottom + CONFIG.MARGIN);
-                }
+            // 处理备注项重叠
+            const isEditing = memoItem.classList.contains('editing');
+            if (isEditing) {
+                // 编辑态使用更紧凑的间距
+                targetTop = Math.max(targetTop, lastBottom + CONFIG.EDITING_MARGIN);
+            } else {
+                // 非编辑态保持正常间距
+                targetTop = Math.max(targetTop, lastBottom + CONFIG.MARGIN);
+            }
                 
-                memoItem.style.position = 'absolute';
-                memoItem.style.top = `${targetTop}px`;
-                memoItem.style.transition = 'top 0.3s cubic-bezier(0.4,0,0.2,1),transform 0.3s cubic-bezier(0.4,0,0.2,1)';
-                
-                lastBottom = targetTop + memoItem.offsetHeight;
-            });
-    });
+            lastBottom = targetTop + itemHeight;
+            return { memoItem, top: `${targetTop}px` };
+        });
+        positions.forEach(position => {
+            if (position && position.memoItem.style.top !== position.top) {
+                position.memoItem.style.top = position.top;
+            }
+        });
+    }));
 };
 
 // 添加侧边栏
 const addSideBar = main => {
-    const sidebar = main.parentElement.querySelector('#protyle-sidebar');
-    const title = main.parentElement.querySelector('div.protyle-title');
+    const content = getProtyleContent(main);
+    const sidebar = getSideBar(main);
     
-    if (!sidebar && title) {
+    if (!sidebar && content) {
+        restoreMainMinWidth(main);
         const newSidebar = document.createElement('div'); 
         newSidebar.id = 'protyle-sidebar';
-        title.insertAdjacentElement('beforeend', newSidebar);
-        newSidebar.style.cssText = `position:absolute;right:-${CONFIG.SIDEBAR_WIDTH}px;width:${CONFIG.SIDEBAR_WIDTH}px;`; 
-        if (main.dataset.sidebarMemoPrevMinWidth === undefined) {
-            main.dataset.sidebarMemoPrevMinWidth = main.style.minWidth || '';
-        }
-        main.style.minWidth = '90%';
+        content.appendChild(newSidebar);
+        newSidebar.style.cssText = `position:absolute;top:0;right:8px;width:${CONFIG.SIDEBAR_WIDTH}px;`;
         return newSidebar;
     }
     
@@ -579,6 +587,11 @@ const addSideBar = main => {
 const handleMemoEdit = (memoDiv, el, main, sidebar) => {
     const memoType = memoDiv.getAttribute('data-memo-type');
     const isBlockMemo = memoType === 'block';
+    const documentId = getEditorDocumentId(main);
+    const binding = editorBindings.get(main);
+    let saving = false;
+    let finished = false;
+    let blurTimer = null;
     
     // 获取旧值
     const old = isBlockMemo ? 
@@ -594,40 +607,58 @@ const handleMemoEdit = (memoDiv, el, main, sidebar) => {
     input.addEventListener('input', () => autoResizeDiv(input));
     
     const save = async () => {
+        if (saving || finished || !isEnabled || !input.isConnected || getEditorDocumentId(main) !== documentId) return;
+        saving = true;
+        clearTimeout(blurTimer);
         const normalizedValue = input.innerHTML.replace(/<div>/gi, '\n').replace(/<\/div>/gi, '').replace(/<br\s*\/?>/gi, '\n').replace(/<p>/gi, '\n').replace(/<\/p>/gi, '').replace(/&nbsp;/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').trim();
         let saved = true;
 
         if (normalizedValue !== old) {
-            if (isBlockMemo) {
-                const previousMemo = el.getAttribute('memo');
-                el.setAttribute('memo', normalizedValue);
-                saved = await persistBlockMemo(el, normalizedValue);
+            const nodeId = memoDiv.getAttribute('data-node-id');
+            const blockEl = main.querySelector(`div[data-node-id="${nodeId}"]`);
+            if (!blockEl) {
+                saved = false;
+            } else if (isBlockMemo) {
+                const previousMemo = blockEl.getAttribute('memo');
+                blockEl.setAttribute('memo', normalizedValue);
+                saved = await persistBlockMemo(blockEl, normalizedValue);
                 if (!saved) {
                     if (previousMemo === null) {
-                        el.removeAttribute('memo');
+                        blockEl.removeAttribute('memo');
                     } else {
-                        el.setAttribute('memo', previousMemo);
+                        blockEl.setAttribute('memo', previousMemo);
                     }
                 }
             } else {
-                const nodeId = memoDiv.getAttribute('data-node-id');
-                const blockEl = main.querySelector(`div[data-node-id="${nodeId}"]`);
-                saved = blockEl ? await updateInlineMemoGroup(blockEl, memoDiv, normalizedValue) : false;
+                saved = await updateInlineMemoGroup(blockEl, memoDiv, normalizedValue);
             }
         }
 
+        finished = true;
+        dispose();
+        if (!isEnabled || !sidebar.isConnected || getEditorDocumentId(main) !== documentId) return;
         memoDiv.classList.remove('editing');
         memoDiv.style.zIndex = '';
-        refreshSideBarMemos(main, sidebar);
+        refreshSideBarMemos(main, sidebar, null, true);
         if (!saved) {
             refreshMemoOffset(main, sidebar);
         }
     };
     
     // 失焦或快捷键时保存
-    input.onblur = () => setTimeout(() => { 
-        if (document.activeElement !== input) void save(); 
-    }, 100);
+    input.onblur = () => {
+        clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+            if (document.activeElement !== input) void save();
+        }, 100);
+    };
+    const dispose = () => {
+        clearTimeout(blurTimer);
+        input.onblur = null;
+        input.onkeydown = null;
+        binding?.editCleanups.delete(dispose);
+    };
+    binding?.editCleanups.add(dispose);
     
     input.onkeydown = e => { 
         if ((e.key === 'Enter' && e.ctrlKey) || e.key === 'Escape') { 
@@ -656,9 +687,6 @@ const handleMemoEdit = (memoDiv, el, main, sidebar) => {
 const collectSidebarMemoState = main => {
     const isReadonly = main.getAttribute?.('data-readonly') === 'true';
 
-    // 使用 Set 去重块 ID
-    const processedBlocks = new Set();
-    
     // 是否仅显示块备注
     const isBlockMemoMode = document.documentElement.hasAttribute('savor-sidebar-block-memo');
     
@@ -667,22 +695,31 @@ const collectSidebarMemoState = main => {
     
     // 建立块顺序映射
     const blockOrderMap = new Map();
+    const blocksById = new Map();
     allBlocks.forEach((block, index) => {
         blockOrderMap.set(block.dataset.nodeId, index);
+        if (!blocksById.has(block.dataset.nodeId)) blocksById.set(block.dataset.nodeId, block);
     });
     
+    // 一次收集行内备注，避免对每个普通段落都执行一次查询。
+    const inlineMemosByBlock = new Map();
+    if (!isBlockMemoMode) {
+        main.querySelectorAll('span[data-type*="inline-memo"]').forEach(span => {
+            const block = span.closest('[data-node-id]');
+            if (!block || blocksById.get(block.dataset.nodeId) !== block || !isValidBlockTypeForInlineMemo(block)) return;
+            if (!inlineMemosByBlock.has(block)) inlineMemosByBlock.set(block, []);
+            inlineMemosByBlock.get(block).push(span);
+        });
+    }
+
     const allMemos = [];
     
-    allBlocks.forEach(block => {
+    blocksById.forEach(block => {
         const blockId = block.dataset.nodeId;
-        // 跳过重复块
-        if (processedBlocks.has(blockId)) return;
-        processedBlocks.add(blockId);
         
         // 收集块备注
         if (block.hasAttribute('memo')) {
             allMemos.push({
-                element: block,
                 type: 'block',
                 content: block.getAttribute('memo') || '',
                 text: '<svg width="14" height="14"><use xlink:href="#iconM"></use></svg> ',
@@ -699,7 +736,7 @@ const collectSidebarMemoState = main => {
             const isValidBlockType = isValidBlockTypeForInlineMemo(block);
             if (isValidBlockType) {
                 // 收集当前块里的行内备注
-                const inlineMemos = block.querySelectorAll('span[data-type*="inline-memo"]');
+                const inlineMemos = inlineMemosByBlock.get(block) || [];
                 const memoGroups = [];
                 
                 for (let i = 0; i < inlineMemos.length; i++) {
@@ -757,7 +794,6 @@ const collectSidebarMemoState = main => {
                     
                     allMemos.push({
                         elements: group.elements,
-                        element: group.elements[0].element,
                         type: 'inline',
                         content: group.content,
                         text: combinedText,
@@ -776,7 +812,7 @@ const collectSidebarMemoState = main => {
     const blockFoldStates = new Map();
     allMemos.forEach(memoData => {
         if (!blockFoldStates.has(memoData.blockId)) {
-            const block = main.querySelector(`div[data-node-id="${memoData.blockId}"]`);
+            const block = blocksById.get(memoData.blockId);
             blockFoldStates.set(memoData.blockId, block && isAnyAncestorFolded(block));
         }
     });
@@ -793,7 +829,6 @@ const collectSidebarMemoState = main => {
             type: memoData.type,
             content: memoData.content,
             text: memoData.text,
-            blockOrder: memoData.blockOrder,
             index: memoData.elements?.[0]?.index ?? memoData.index ?? -1,
             elementCount: memoData.elements?.length || 0,
             folded: Boolean(blockFoldStates.get(memoData.blockId))
@@ -802,6 +837,7 @@ const collectSidebarMemoState = main => {
 
     return {
         allMemos,
+        blocksById,
         blockFoldStates,
         isReadonly,
         signature,
@@ -810,29 +846,43 @@ const collectSidebarMemoState = main => {
 };
 
 // 刷新侧边栏备注
-const refreshSideBarMemos = (main, sidebar, memoState = null) => {
-    // 重建侧边栏内容
-    sidebar.innerHTML = ''; 
-    const frag = document.createDocumentFragment();
-
+const refreshSideBarMemos = (main, sidebar, memoState = null, force = false) => {
+    if (!isEnabled || !sidebar.isConnected) return;
+    if (!force && isSidebarMemoEditing(sidebar)) {
+        refreshMemoOffset(main, sidebar);
+        return;
+    }
     const {
         allMemos,
+        blocksById,
         blockFoldStates,
         isReadonly,
         signature,
         visibleMemoCount
     } = memoState || collectSidebarMemoState(main);
     
+    if (!force && sidebar.dataset.memoSignature === signature) {
+        refreshMemoOffset(main, sidebar);
+        return;
+    }
+    if (activeConnectionItem && sidebar.contains(activeConnectionItem)) {
+        removeMemoConnection();
+        main.querySelectorAll('.memo-span-highlight').forEach(el => el.classList.remove('memo-span-highlight'));
+    }
+    sidebar.innerHTML = '';
+    const frag = document.createDocumentFragment();
+
     // 没有备注时清理状态并返回
     if (allMemos.length === 0) { 
         sidebar.dataset.memoSignature = signature;
         sidebar.removeAttribute('data-memo-count'); 
         
         // 即使没有备注也要移除 Sv-memo 类
-        const protyleContent = main.closest('.protyle')?.querySelector('.protyle-content');
+        const protyleContent = getProtyleContent(main);
         if (protyleContent) {
             protyleContent.classList.remove('Sv-memo');
         }
+        editorBindings.get(main)?.observeSizes();
         
         return; 
     }
@@ -890,7 +940,6 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
         if (!isValidBlockType) return;
 
         if (memoType === 'block') {
-            activeConnectionItem = item;
             blockEl.classList.add('memo-span-highlight');
             createMemoConnection(item, blockEl);
             return;
@@ -898,14 +947,13 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
 
         const targetSpan = highlightInlineMemoGroup(blockEl, item);
         if (targetSpan) {
-            activeConnectionItem = item;
             createMemoConnection(item, targetSpan);
         }
     };
     
     // 渲染备注项
     allMemos.forEach(memoData => {
-        const block = main.querySelector(`div[data-node-id="${memoData.blockId}"]`);
+        const block = blocksById.get(memoData.blockId);
         if (!block) return;
         
         const isBlockFolded = blockFoldStates.get(memoData.blockId) || false;
@@ -920,7 +968,7 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
         // 记录合并元素数量
         memoData.type === 'inline' && memoDiv.setAttribute('data-memo-element-count', memoData.elements?.length || 1);
         
-        memoDiv.style.cssText = 'margin:0px 0px 8px 16px;padding:8px;border-radius:8px;position:relative;width:220px;box-shadow:rgba(0, 0, 0, 0.03) 0px 12px 20px, var(--b3-border-color) 0px 0px 0px 1px inset;';
+        memoDiv.style.cssText = 'margin:0px 0px 8px;padding:8px;border-radius:8px;position:absolute;width:100%;box-sizing:border-box;transition:top 0.3s cubic-bezier(0.4,0,0.2,1),transform 0.3s cubic-bezier(0.4,0,0.2,1);box-shadow:rgba(0, 0, 0, 0.03) 0px 12px 20px, var(--b3-border-color) 0px 0px 0px 1px inset;';
         
         // 折叠块内的备注默认隐藏
         memoDiv.style.display = isBlockFolded ? 'none' : '';
@@ -933,8 +981,7 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
         const titleDiv = memoDiv.querySelector('.memo-title-with-dot');
         // 创建删除按钮
         if (titleDiv && !isReadonly) {
-            const blockEl = main.querySelector(`div[data-node-id="${memoData.blockId}"]`);
-            const isInsideEmbedBlockResult = isInsideEmbedBlock(blockEl);
+            const isInsideEmbedBlockResult = isInsideEmbedBlock(block);
             
             // 嵌入块内不显示删除按钮
             if (!isInsideEmbedBlockResult) {
@@ -957,7 +1004,8 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
                 e.stopPropagation();
                 if (memoDiv.classList.contains('editing')) return;
                 
-                const nodeId = memoData.blockId;
+                const nodeId = memoDiv.getAttribute('data-node-id');
+                const memoType = memoDiv.getAttribute('data-memo-type');
                 const blockEl = main.querySelector(`div[data-node-id="${nodeId}"]`);
                 
                 const isInsideEmbedBlockResult = isInsideEmbedBlock(blockEl);
@@ -967,13 +1015,11 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
                 
                 if (blockEl) {
                     // 行内备注只处理 NodeParagraph 和 NodeHeading
-                    const isValidBlockType = memoData.type === 'block' || isValidBlockTypeForInlineMemo(blockEl);
+                    const isValidBlockType = memoType === 'block' || isValidBlockTypeForInlineMemo(blockEl);
                     if (isValidBlockType) {
-                        // 找到实际对应的目标元素
-                        let targetElement = memoData.element;
-                        if (memoData.type === 'inline' && memoData.elements?.length > 0) {
-                            targetElement = memoData.elements[0].element;
-                        }
+                        // 思源可能替换同 ID 的块；每次操作都从当前正文定位。
+                        const targetElement = memoType === 'block' ? blockEl : getInlineMemoSpans(blockEl, memoDiv)[0];
+                        if (!targetElement) return;
                         
                         const input = handleMemoEdit(memoDiv, targetElement, main, sidebar);
                         memoContentDiv.replaceWith(input);
@@ -981,10 +1027,8 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
                         memoDiv.style.zIndex = `${CONFIG.Z_INDEX_EDITING}`;
                         input.focus();
                         setCursorPositionToEnd(input);
-                        requestAnimationFrame(() => {
-                            autoResizeDiv(input);
-                            refreshMemoOffset(main, sidebar);
-                        });
+                        autoResizeDiv(input);
+                        refreshMemoOffset(main, sidebar);
                     }
                 }
             };
@@ -997,10 +1041,11 @@ const refreshSideBarMemos = (main, sidebar, memoState = null) => {
     
     sidebar.setAttribute('data-memo-count', `共 ${visibleMemoCount} 个备注`); 
     sidebar.appendChild(frag);
+    editorBindings.get(main)?.observeSizes();
 
     // 绑定删除事件
     refreshMemoOffset(main, sidebar);
-    const protyleContent = main.closest('.protyle')?.querySelector('.protyle-content');
+    const protyleContent = getProtyleContent(main);
     // 根据当前是否存在备注，维护 Sv-memo 类
     if (protyleContent) {
         if (visibleMemoCount > 0) {
@@ -1016,72 +1061,147 @@ const isSidebarMemoEditing = sidebar => {
     return Boolean(sidebar?.querySelector('.memo-item.editing, .memo-edit-input'));
 };
 
-// 刷新编辑器
-const refreshEditor = () => {
-    if (!editorNode) return;
-    cleanupObservers();
-    
-    editorNode.querySelectorAll('div.protyle-wysiwyg').forEach(main => {
-        let sidebar = main.parentElement.querySelector('#protyle-sidebar');
-        if (!sidebar && isEnabled) sidebar = addSideBar(main); 
-        if (!sidebar) return;
-        
-        let refreshTimer = null;
-        
-        const observer = new MutationObserver(() => {
-            clearTimeout(refreshTimer);
-            refreshTimer = setTimeout(() => {
-                if (isEnabled && !isSidebarMemoEditing(sidebar)) {
-                    const memoState = collectSidebarMemoState(main);
-                    if (sidebar.dataset.memoSignature !== memoState.signature) {
-                        refreshSideBarMemos(main, sidebar, memoState);
-                    }
-                }
-                refreshMemoOffset(main, sidebar);
-            }, 100);
-        });
-        
-        observer.observe(main, { 
-            childList: true, 
-            subtree: true, 
-            attributes: true, 
-            attributeFilter: ['data-inline-memo-content', 'data-readonly', 'data-type', 'fold', 'memo']
-        });
-        
-        observerCleanups.push(() => {
-            observer.disconnect();
-            clearTimeout(refreshTimer);
-        });
+// 每个正文只绑定一次；普通输入不会重新创建其他编辑器的观察器。
+const createEditorBinding = (main, sidebar, content) => {
+    let refreshTimer = null;
+    let disposed = false;
+    let documentId = getEditorDocumentId(main);
+    const editCleanups = new Set();
+    const clearHighlights = () => {
+        if (activeConnectionItem && sidebar.contains(activeConnectionItem)) removeMemoConnection();
+        main.querySelectorAll('.memo-span-highlight').forEach(el => el.classList.remove('memo-span-highlight'));
+    };
+    const refresh = () => {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+        if (disposed || !isEnabled || !main.isConnected || !sidebar.isConnected) return;
+        const currentDocumentId = getEditorDocumentId(main);
+        if (documentId !== currentDocumentId) {
+            documentId = currentDocumentId;
+            editCleanups.forEach(dispose => dispose());
+            clearHighlights();
+            sidebar.innerHTML = '';
+            delete sidebar.dataset.memoSignature;
+            delete main._sidebarMemoKernelMemos;
+            scheduleMemoRefresh();
+        }
         refreshSideBarMemos(main, sidebar);
-        
-        const protyleContent = main.closest('.protyle')?.querySelector('.protyle-content');
-        bindSidebarScroll(protyleContent, () => refreshMemoOffset(main, sidebar));
-    });
-    
-    // 全局兜底：清理没有备注的 Sv-memo 标记
-    document.querySelectorAll('.protyle-content').forEach(pc => {
-        const main = pc.closest('.protyle')?.querySelector('.protyle-wysiwyg');
-        if (main) {
-            const sidebar = main.parentElement.querySelector('#protyle-sidebar');
-            if ((sidebar && (!sidebar.querySelector('.memo-item') || sidebar.children.length === 0)) || 
-                (!main.querySelector('span[data-type*="inline-memo"]') && !main.querySelector('[memo]'))) { 
-                pc.classList.remove('Sv-memo'); 
+    };
+    const scheduleRefresh = () => {
+        if (disposed) return;
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(refresh, 100);
+    };
+    const hasMemoMarkup = node => {
+        if (node.nodeType !== Node.ELEMENT_NODE) return false;
+        return node.matches('[memo], span[data-type*="inline-memo"]') ||
+            Boolean(node.querySelector('[memo], span[data-type*="inline-memo"]'));
+    };
+    const containsInlineMemo = node => {
+        if (node?.closest?.('span[data-type*="inline-memo"]')) return true;
+        const block = node?.closest?.('[data-node-id]');
+        return Boolean(block?.querySelector?.('span[data-type*="inline-memo"]'));
+    };
+    // Only changes that may alter memo state need a full document scan.
+    const observer = new MutationObserver(mutations => {
+        const memoChanged = mutations.some(mutation => {
+            const target = mutation.target.nodeType === Node.ELEMENT_NODE ? mutation.target : mutation.target.parentElement;
+            if (mutation.type === 'attributes') {
+                if (mutation.attributeName !== 'data-type') return true;
+                return mutation.oldValue?.includes('inline-memo') ||
+                    target?.matches?.('span[data-type*="inline-memo"], [memo]') ||
+                    Boolean(target?.querySelector?.('span[data-type*="inline-memo"]'));
             }
+            if (mutation.type === 'characterData') return Boolean(containsInlineMemo(target));
+            return Boolean(containsInlineMemo(target)) ||
+                [...mutation.addedNodes, ...mutation.removedNodes].some(hasMemoMarkup);
+        });
+        if (memoChanged) scheduleRefresh();
+        else refreshMemoOffset(main, sidebar);
+    });
+    observer.observe(main, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeOldValue: true,
+        attributeFilter: ['data-inline-memo-content', 'data-readonly', 'data-type', 'data-doc-id', 'fold', 'memo']
+    });
+    const resizeObserver = new ResizeObserver(() => {
+        if (!disposed) refreshMemoOffset(main, sidebar);
+    });
+    const observeSizes = () => {
+        resizeObserver.disconnect();
+        resizeObserver.observe(main);
+        resizeObserver.observe(content);
+        resizeObserver.observe(sidebar);
+        sidebar.querySelectorAll('.memo-item').forEach(item => resizeObserver.observe(item));
+    };
+    // 图片加载可移动正文内部的锚点，即使正文总高度没有改变。
+    const onLoad = () => refreshMemoOffset(main, sidebar);
+    main.addEventListener('load', onLoad, true);
+    return {
+        sidebar,
+        content,
+        editCleanups,
+        refresh,
+        scheduleRefresh,
+        observeSizes,
+        cleanup() {
+            disposed = true;
+            observer.disconnect();
+            resizeObserver.disconnect();
+            clearTimeout(refreshTimer);
+            cancelMemoOffset(sidebar);
+            main.removeEventListener('load', onLoad, true);
+            editCleanups.forEach(dispose => dispose());
+            clearHighlights();
+            delete main._sidebarMemoKernelMemos;
+            sidebar.remove();
+            content.classList.remove('Sv-memo');
+            restoreMainMinWidth(main);
+        }
+    };
+};
+        
+// 仅在编辑器增删或切换时协调绑定，正文变化由各自的观察器处理。
+const refreshEditor = () => {
+    if (!isEnabled || !editorNode) return;
+    const mains = new Set(getEditorMains(editorNode));
+    editorBindings.forEach((binding, main) => {
+        if (!mains.has(main) || binding.content !== getProtyleContent(main) || !binding.sidebar.isConnected) {
+            binding.cleanup();
+            editorBindings.delete(main);
         }
     });
+    let hasNewEditor = false;
+    mains.forEach(main => {
+        let binding = editorBindings.get(main);
+        if (!binding) {
+            const sidebar = addSideBar(main);
+            const content = getProtyleContent(main);
+            if (!sidebar || !content) return;
+            binding = createEditorBinding(main, sidebar, content);
+            editorBindings.set(main, binding);
+            hasNewEditor = true;
+        }
+        binding.refresh();
+    });
+    if (hasNewEditor) scheduleMemoRefresh();
 };
 
 // 切换侧边栏
 const openSideBar = (open, save = false) => {
+    clearTimeout(initializationRetryTimer);
+    initializationRetryTimer = null;
     if (isEnabled === open) return;
     
     if (!editorNode && open) {
-        const wait = () => {
-            editorNode = document.querySelector('div.layout__center');
-            editorNode ? openSideBar(open, save) : setTimeout(wait, 100);
-        };
-        wait();
-        return;
+        editorNode = document.querySelector('div.layout__center');
+        if (!editorNode) {
+            initializationRetryTimer = setTimeout(() => openSideBar(open, save), 100);
+            return;
+        }
     }
     
     isEnabled = open;
@@ -1090,6 +1210,8 @@ const openSideBar = (open, save = false) => {
         window.siyuan?.eventBus?.on('loaded-protyle', refreshEditor);
         window.siyuan?.eventBus?.on('transaction-end', scheduleMemoRefresh);
         refreshEditor(); 
+        clearTimeout(refreshRetryTimer);
+        refreshRetryTimer = null;
         observeEditorMutations();
         void syncBlockMemosFromKernel();
         observeDragTitle();
@@ -1100,12 +1222,12 @@ const openSideBar = (open, save = false) => {
         refreshRetryTimer = null;
         stopEditorMutationObserver();
         stopKernelMemoSync();
+        removeMemoConnection();
         cleanupObservers();
-        unbindAllSidebarScroll();
         
-        editorNode?.querySelectorAll('div.protyle-wysiwyg').forEach(main => {
-            main.parentElement.querySelector('#protyle-sidebar')?.remove();
-            const protyleContent = main.closest('.protyle')?.querySelector('.protyle-content');
+        getEditorMains(editorNode).forEach(main => {
+            getSideBar(main)?.remove();
+            const protyleContent = getProtyleContent(main);
             protyleContent?.classList.remove('Sv-memo');
             restoreMainMinWidth(main);
         });
@@ -1142,15 +1264,16 @@ const cleanupSidebarMemo = () => {
     stopKernelMemoSync();
     
     removeMemoConnection();
-    unbindAllSidebarScroll();
     cleanupObservers();
+    clearTimeout(initializationRetryTimer);
+    initializationRetryTimer = null;
     
     isEnabled = false;
     editorNode = null;
     connectionCleanup = null;
 
     document.querySelectorAll('div.protyle-wysiwyg').forEach(main => {
-        main.parentElement.querySelector('#protyle-sidebar')?.remove();
+        getSideBar(main)?.remove();
         restoreMainMinWidth(main);
     });
     

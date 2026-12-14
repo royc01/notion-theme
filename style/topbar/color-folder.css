@@ -1,5 +1,171 @@
+/* 新版扁平文档树：nth 只统计笔记本，子文档通过后续兄弟选择器使用同组配色。
+   子文档规则按笔记本序号递增排列，后一个笔记本的规则覆盖前一个，不跨组串色。
+   纯 CSS 支持当前 DOM 中前 32 个笔记本，无笔记本 ID 或 JS。
+   虚拟列表卸载根节点后，CSS 无法为其残留子文档判断所属分组。 */
+:is(.sy__file, .b3-list--mobile) .b3-list--background[role="tree"] {
+    --savor-tree-palette1: calc(var(--b3-font-color4-base-l) * 0.95) var(--b3-font-color4-base-ch);
+    --savor-tree-palette2: calc(var(--b3-font-color6-base-l) * 0.95) var(--b3-font-color6-base-ch);
+    --savor-tree-palette3: calc(var(--b3-font-color8-base-l) * 0.95) var(--b3-font-color8-base-ch);
+    --savor-tree-palette4: calc(var(--b3-font-color9-base-l) * 0.95) var(--b3-font-color9-base-ch);
+    --savor-tree-arrow1: #f67563;
+    --savor-tree-arrow2: #ff9b1e;
+    --savor-tree-arrow3: #64bbaa;
+    --savor-tree-arrow4: #49adbb;
+
+    & > .file-tree__row {
+        --savor-tree-color: var(--savor-tree-palette1);
+        --savor-tree-background: oklch(var(--savor-tree-color) / 0.08);
+        --savor-tree-arrow: var(--savor-tree-arrow1);
+
+        &:nth-child(4n-2 of [data-type="navigation-root"]) {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(4n-1 of [data-type="navigation-root"]) {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(4n of [data-type="navigation-root"]) {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+    }
+
+    & > [data-type="navigation-root"] {
+        &:nth-child(1 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(2 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(3 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(4 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(5 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(6 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(7 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(8 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(9 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(10 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(11 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(12 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(13 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(14 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(15 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(16 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(17 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(18 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(19 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(20 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(21 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(22 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(23 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(24 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(25 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(26 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(27 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(28 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+        &:nth-child(29 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette1);
+            --savor-tree-arrow: var(--savor-tree-arrow1);
+        }
+        &:nth-child(30 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette2);
+            --savor-tree-arrow: var(--savor-tree-arrow2);
+        }
+        &:nth-child(31 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette3);
+            --savor-tree-arrow: var(--savor-tree-arrow3);
+        }
+        &:nth-child(32 of [data-type="navigation-root"]) ~ .file-tree__row[data-type="navigation-file"] {
+            --savor-tree-color: var(--savor-tree-palette4);
+            --savor-tree-arrow: var(--savor-tree-arrow4);
+        }
+    }
+}
+
 html[savor-color-folder="true"] {
-:is(.sy__file, .b3-list--mobile) .b3-list--background:nth-child(4n-3){
+/* 兼容旧版按笔记本分组的嵌套列表。 */
+:is(.sy__file, .b3-list--mobile) .b3-list--background:not([role="tree"]):nth-child(4n-3){
     background-color: var(--Sv-bq-background5) !important;
     box-shadow: 0 0 0 1px var(--Sv-bq-background5) inset;
     border-radius: 6px;
@@ -13,7 +179,7 @@ html[savor-color-folder="true"] {
         color:#f67563;
     }
 }
-:is(.sy__file, .b3-list--mobile) .b3-list--background:nth-child(4n-2){
+:is(.sy__file, .b3-list--mobile) .b3-list--background:not([role="tree"]):nth-child(4n-2){
     background-color: var(--Sv-bq-background7) !important;
     box-shadow: 0 0 0 1px var(--Sv-bq-background7) inset;
     border-radius: 6px;
@@ -27,7 +193,7 @@ html[savor-color-folder="true"] {
         color:#ff9b1e;
     }
 }
-:is(.sy__file, .b3-list--mobile) .b3-list--background:nth-child(4n-1){
+:is(.sy__file, .b3-list--mobile) .b3-list--background:not([role="tree"]):nth-child(4n-1){
     background-color: var(--Sv-bq-background9) !important;
     box-shadow: 0 0 0 1px var(--Sv-bq-background9) inset;
     border-radius: 6px;
@@ -41,7 +207,7 @@ html[savor-color-folder="true"] {
         color:#64bbaa;
     }
 }
-:is(.sy__file, .b3-list--mobile) .b3-list--background:nth-child(4n){
+:is(.sy__file, .b3-list--mobile) .b3-list--background:not([role="tree"]):nth-child(4n){
     background-color: var(--Sv-bq-background10) !important;
     box-shadow: 0 0 0 1px var(--Sv-bq-background10) inset;
     border-radius: 6px;
@@ -55,6 +221,44 @@ html[savor-color-folder="true"] {
         color:#49adbb;
     }
 }
+:is(.sy__file, .b3-list--mobile) .b3-list--background[role="tree"] > .file-tree__row {
+    /* 子文档共用浅色底，连续铺满分组，不再逐行绘制边框或圆角。 */
+    background-color: var(--savor-tree-background) !important;
+    box-shadow: none;
+    border-radius: 0;
+    margin: 0;
+
+    &[data-type="navigation-root"] {
+        /* 还原旧版叠色：8% 分组底色上叠加 10% 标题色，合成不透明度为 17.2%。 */
+        background-color: oklch(var(--savor-tree-color) / 0.172) !important;
+        border-radius: 6px 6px 0 0;
+
+        /* 收起、无子文档或根节点处于已渲染列表末尾时，保留完整圆角。 */
+        &:not(:has(+ .file-tree__row[data-type="navigation-file"])) {
+            border-radius: 6px;
+        }
+    }
+
+    &[data-type="navigation-file"] {
+        /* 只在下一笔记本之前或已渲染列表末尾收圆角，跳过虚拟占位节点。 */
+        &:has(+ [data-type="navigation-root"]),
+        &:has(+ [data-tree-spacer]:last-child),
+        &:last-child {
+            border-radius: 0 0 6px 6px;
+        }
+    }
+
+    &:hover, &.b3-list-item--focus {
+        /* 同样保留旧版 8% 底色与 5% 悬停色叠加后的效果。 */
+        background-color: oklch(var(--savor-tree-color) / 0.126) !important;
+        background-image: none !important;
+    }
+
+    .b3-list-item__arrow {
+        color: var(--savor-tree-arrow);
+    }
+}
+
 .b3-list--mobile .b3-list-item{
     margin: 0px;
 }

@@ -68,21 +68,25 @@
     --b3-font-background13: #fae2e5;
 
 
-    .sy__file .b3-list--background:nth-child(4n-3) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
-    .sy__file .b3-list--background:nth-child(4n-3) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n-3) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n-3) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
         color:#f67563;
     }
-    .sy__file .b3-list--background:nth-child(4n-2) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
-    .sy__file .b3-list--background:nth-child(4n-2) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n-2) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n-2) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
         color:#ff9b1e;
     }
-    .sy__file .b3-list--background:nth-child(4n-1) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
-    .sy__file .b3-list--background:nth-child(4n-1) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n-1) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n-1) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
         color:#64bbaa;
     }
-    .sy__file .b3-list--background:nth-child(4n) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
-    .sy__file .b3-list--background:nth-child(4n) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n) [data-type="navigation-root"]>.b3-list-item__toggle>.b3-list-item__arrow,
+    .sy__file .b3-list--background:not([role="tree"]):nth-child(4n) [data-type="navigation-root"]+ul .b3-list-item__toggle>.b3-list-item__arrow{
         color:#49adbb;
+    }
+
+    :is(.sy__file, .b3-list--mobile) .b3-list--background[role="tree"]>.file-tree__row>.b3-list-item__toggle>.b3-list-item__arrow {
+        color: var(--savor-tree-arrow);
     }
 
 

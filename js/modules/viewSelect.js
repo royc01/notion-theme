@@ -13,11 +13,7 @@ const viewButtons = {
     ],
     NodeTable: [
         { id: "FixWidth", attrName: "f", attrValue: "", icon: "iconTable", labelKey: "默认宽度" },
-        { id: "FullWidth", attrName: "f", attrValue: "full", icon: "iconTable", labelKey: "页面宽度" },
-        { separator: true },
-        { id: "vHeader", attrName: "t", attrValue: "vbiaotou", icon: "iconSuper", labelKey: "竖向表头样式" },
-        { id: "Removeth", attrName: "t", attrValue: "biaotou", icon: "iconSuper", labelKey: "空白表头样式" },
-        { id: "Defaultth", attrName: "t", attrValue: "", icon: "iconSuper", labelKey: "恢复表头样式" }
+        { id: "FullWidth", attrName: "f", attrValue: "full", icon: "iconTable", labelKey: "页面宽度" }
     ]
 };
 
@@ -41,19 +37,13 @@ const ViewSelect = (selectid, selecttype) => {
     
     const buttons = viewButtons[selecttype] || [];
     
-    menuItems.innerHTML = buttons.map(btn => {
-        if (btn.separator) {
-            return `<button class="b3-menu__separator"></button>`;
-        } else {
-            return `
-                <button class="b3-menu__item" data-view-item="1" data-node-id="${selectid}"
-                        data-attr-name="${btn.attrName}" data-attr-value="${btn.attrValue}">
-                    <svg class="b3-menu__icon"><use xlink:href="#${btn.icon}"></use></svg>
-                    <span class="b3-menu__label">${i18n.t(btn.labelKey)}</span>
-                </button>
-            `;
-        }
-    }).join("");
+    menuItems.innerHTML = buttons.map(btn => `
+        <button class="b3-menu__item" data-view-item="1" data-node-id="${selectid}"
+                data-attr-name="${btn.attrName}" data-attr-value="${btn.attrValue}">
+            <svg class="b3-menu__icon"><use xlink:href="#${btn.icon}"></use></svg>
+            <span class="b3-menu__label">${i18n.t(btn.labelKey)}</span>
+        </button>
+    `).join("");
     
     submenu.appendChild(menuItems);
     button.appendChild(submenu);

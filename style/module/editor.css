@@ -446,12 +446,7 @@
 
 
 /* 表格 */
-.b3-typography table thead, .protyle-wysiwyg table thead{
-	background-color: var(--Sv-table-thead);
-}
-.b3-typography table tr:nth-child(even) td, .protyle-wysiwyg table tr:nth-child(even) td{
-	background-color:transparent;
-}
+
 /*页面宽度*/
 .protyle-wysiwyg div.table[data-node-id][custom-f~=full] table{
 	font-weight:500;
@@ -459,26 +454,6 @@
 	display: table;
 }
 
-/* 表头和表行格式一致 */
-.protyle-wysiwyg [data-node-id][custom-t~=biaotou] table th {
-    font-weight: normal !important;
-    color: inherit !important;
-    background-color: transparent!important;
-}
-.protyle-wysiwyg [data-node-id][custom-t~=biaotou] table thead {
-	background-color: transparent!important;
-}
-/* 竖表头格式 */
-.protyle-wysiwyg [data-node-id][custom-t~=vbiaotou] table th {
-    font-weight: normal !important;
-    color: inherit !important;
-    background-color: var(--b3-theme-background) !important;
-}
-.protyle-wysiwyg [data-node-id][custom-t~=vbiaotou] table tr th:first-child,
-.protyle-wysiwyg [data-node-id][custom-t~=vbiaotou] table tr td:first-child{
-    font-weight: bold !important;
-    background-color: var(--Sv-table-thead) !important;
-}
 /* 标签 */
 .protyle-wysiwyg span[data-type="tag"], .sy__outline span[data-type="tag"]{
 	border-radius: 6px;
